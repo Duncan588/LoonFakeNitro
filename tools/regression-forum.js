@@ -29,7 +29,7 @@ function replay(path, data, options = {}) {
       assert(!opts.headers || !opts.headers.Authorization);
       const text = new URL(opts.url).searchParams.get('q');
       sent.push(text);
-      queue.push(() => cb(null,{status:200}, JSON.stringify([[['译'+text]]])));
+      queue.push(() => cb(null,{status:200}, JSON.stringify([[[text.split('\n').map(t=>'译'+t).join('\n')]]])));
       peak = Math.max(peak,queue.length);
     }}
   });
@@ -59,7 +59,7 @@ const search = 'channels/1/threads/search?limit=25';
 const forum = {threads:Array.from({length:25},(_,i)=>({id:String(i+100),name:'Topic '+i})),
   first_messages:[{content:'First post'},{content:'First post'}]};
 const translated = replay(search,forum);
-assert.equal(translated.sent.length,26);
+assert.equal(translated.sent.length,4);
 assert(translated.out.threads.every(t=>t.name.startsWith('译')));
 assert.equal(replay(search,forum).sent.length,0);
 const post = {threads:{100:{first_message:{channel_id:'100',content:'First post'}}}};
@@ -80,7 +80,7 @@ console.log('Forum, onboarding, submission, limits and timeout replay passed');
 const postId = '123456789012345678';
 const postBody = {threads:{[postId]:{first_message:{channel_id:postId,content:'Long text'.repeat(200)}}}};
 const lookedUp = replay('channels/1/post-data',postBody,{headers:{Authorization:'test-only'}});
-assert(lookedUp.out.threads[postId].first_message.content.startsWith('译Missing title ｜ Missing title\nLong text'));
+assert(lookedUp.out.threads[postId].first_message.content.startsWith('译Missing title ｜ Missing title\n译Long text'));
 const long = 'x'.repeat(1900);
 const opened = replay('channels/'+postId+'/messages',[{id:postId,channel_id:postId,content:long}],{messages:true,args:{bilingual:true}});
 assert.equal(opened.out[0].content,'译Missing title ｜ Missing title\n'+long+'\n译'+long);
@@ -88,9 +88,14 @@ const mono = replay('channels/'+postId+'/messages',[{id:postId,channel_id:postId
 assert.equal(mono.out[0].content,'译Missing title\n译'+long);
 const full = {threads:forum.threads,first_messages:forum.threads.map(t=>({channel_id:t.id,content:t.id+long}))};
 const page = replay(search,full,{args:{cache_on:false,forum_calls:100}});
-assert.equal(page.sent.length,50);
+assert.equal(page.sent.length,7);
 page.out.first_messages.forEach((m,i)=>{
   const orig=full.first_messages[i].content;
-  assert.equal(m.content,'译Topic '+i+' ｜ Topic '+i+'\n'+orig+'\n译'+orig);
+  assert.equal(m.content,'译Topic '+i+' ｜ Topic '+i+'\n译'+orig.slice(0,100)+'…\n'+orig);
 });
 console.log('Long bilingual posts, cache, missing metadata and full-page replay passed');
+const uncached = replay('channels/'+postId+'/messages',[{id:postId,channel_id:postId,content:'Post body'}],{messages:true,headers:{Authorization:'test-only'},args:{cache_on:false,bilingual:true}});
+assert.equal(uncached.out[0].content,'译Missing title ｜ Missing title\nPost body\n译Post body');
+const oversized = replay(search,{threads:[{id:'456',name:'Long title '.repeat(9)}]});
+assert(oversized.out.threads[0].name.length<=100);
+assert(oversized.out.threads[0].name.startsWith('译'));

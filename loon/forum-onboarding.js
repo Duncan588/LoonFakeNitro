@@ -1,5 +1,5 @@
 (function () {
-/* Discord Translate 1.25 RC2. HTTP display text only. Keep credentials and form answers out of translation requests. */
+/* Discord Translate 1.25 RC3. HTTP display text only. Keep credentials and form answers out of translation requests. */
 var ARG_ORDER = [
   "enabled", "probe", "debug", "target_lang", "engine", "provider",
   "api_key", "model", "custom_base_url",
@@ -316,7 +316,7 @@ function translateGoogle(text, targetLang, done) {
   var idx = 0;
   var tryNext = function () {
     if (DONE_CALLED) return;
-    if (idx >= order.length) { probeLog("谷歌", "全部端点失败"); done(null, "GG ALL FAILED"); return; }
+    if (idx >= order.length || (forum && idx >= 2)) { probeLog("谷歌", "全部端点失败"); done(null, "GG ALL FAILED"); return; }
     var base = order[idx++];
     var hostTag = base.split("/")[2];
     $httpClient.get({ url: base + q, timeout: 6000 }, function (err, resp, data) {
@@ -425,17 +425,21 @@ function displayTitle(pair) {
   return pair[1] + (BILINGUAL ? " ｜ " + pair[0] : "");
 }
 var changed = false;
-function add(obj, key, kind, id) {
+function add(obj, key, kind, id, onTranslation) {
   if (!obj || typeof obj !== "object") return;
   var text = obj[key];
   if (typeof text !== "string" || !text.trim() || text.length > 4000 || isTargetLang(text, cfg.targetLang)) return;
   function set(tr) {
     if (!tr || tr === text) return;
+    if (onTranslation) { onTranslation(tr); changed = true; return; }
     var pair = [text, tr.replace(/[\r\n]+/g, " ")];
     var display = kind === "title" ? displayTitle(pair) :
       kind === "post" && BILINGUAL ? text + "\n" + tr : applyBilingual(text, tr);
     if (kind === "terms") edits.push({obj:obj, key:key, id:id, pair:[text, display]});
     if (kind === "title" && id) titles[id] = pair;
+    // Discord's native thread name is limited to 100 characters. Keep the
+    // bilingual title in the preview even if the native name needs shortening.
+    if (kind === "title" && display.length > 100) display = pair[1].slice(0,100).replace(/[\uD800-\uDBFF]$/, "");
     obj[key] = display;
     changed = true;
   }
@@ -457,7 +461,15 @@ function title(th, key) {
 function message(m, id) {
   if (!m) return;
   if (m.channel_id) previews.push({id:m.channel_id, msg:m});
-  add(m, "content", "post");
+  // Translate a single visible preview. Full bodies are handled on opening the post.
+  if (typeof m.content !== "string" || !m.content.trim()) return;
+  if (typeof cache[m.content] === "string") return add(m, "content", "post");
+  var first = m.content.trim().split(/\r?\n/)[0].slice(0, 100).replace(/[\uD800-\uDBFF]$/, "");
+  if (!first || /https?:|<[@#:]|`/.test(first)) return;
+  if (first === m.content) return add(m, "content", "post");
+  add({text:first}, "text", "post", null, function (tr) {
+    m.content = tr + "…\n" + m.content;
+  });
 }
 if (verification) {
   if (data.version && (!data.guild_id || String(data.guild_id) === guild)) {
@@ -479,7 +491,7 @@ if (verification) {
 }
 
 var limit = num(CFG.maxmsgs, 30), batch = num(CFG.first_batch, 30);
-var budget = forum ? num(__ARG && __ARG.forum_calls, num(CFG.maxcalls, 100)) : num(CFG.maxcalls, 30);
+var budget = forum ? num(__ARG && __ARG.forum_calls, num(CFG.maxcalls, 12)) : num(CFG.maxcalls, 30);
 var concurrency = Math.min(16, Math.max(1, num(CFG.concurrency, aiMode ? 4 : 8)));
 var running = 0, next = 0, timer, pumping = false;
 // Count posts, not fields. A page of 25 titles plus 25 bodies is 25 posts.
@@ -514,7 +526,47 @@ function finish() {
   probeLog("完成", "jobs=" + jobs.length + " translated=" + Object.keys(updates).length);
   doneOnce(changed ? {body:JSON.stringify(data)} : {});
 }
+function groupRows(list) {
+  var packed = [], batch = null;
+  list.forEach(function (j) {
+    if (j.free.length !== 1 || j.parts.length !== 1 || /[\r\n]/.test(j.text)) {
+      packed.push(j);
+      return;
+    }
+    if (!batch || batch.title !== j.title || batch.rows.length >= 9 || batch.size + j.text.length > 750) {
+      batch = {rows:[], size:0, title:j.title};
+      packed.push(batch);
+    }
+    batch.rows.push(j);
+    batch.size += j.text.length;
+  });
+  return packed;
+}
+function startForum() {
+  if (DONE_CALLED) return;
+  if (forum && !aiMode) jobs = groupRows(jobs);
+  pump();
+}
 function run(job) {
+  if (job.rows) {
+    budget--;
+    var lines = job.rows.map(function (j) { return j.text; });
+    translateGoogle(lines.join("\n"), cfg.targetLang, function (tr) {
+      if (DONE_CALLED) return;
+      var rows = tr ? tr.split(/\r?\n/) : [];
+      if (rows.length === lines.length && rows.every(function (v) { return v.trim(); })) {
+        job.rows.forEach(function (j, i) {
+          updates[j.text] = rows[i].trim();
+          j.setters.forEach(function (set) { set(updates[j.text]); });
+        });
+      } else if (job.title && budget > 0) {
+        jobs = jobs.concat(job.rows);
+      }
+      running--;
+      pump();
+    });
+    return;
+  }
   var out = [];
   function complete() {
     if (DONE_CALLED) return;
@@ -561,21 +613,21 @@ function pump() {
 function resolveMissing() {
   var origin = /^https:\/\/discord\.com\/api\/v(\d+)\/channels\/(\d+)\/post-data(?:\?|$)/.exec(req.url || "");
   var h = req.headers || {}, auth = h.Authorization || h.authorization;
-  if (!origin || !auth || !CACHE_ON && !previews.length) return pump();
+  if (!origin || !auth || !previews.length) return startForum();
   var ids = previews.filter(function (p) {
     return /^\d{15,22}$/.test(p.id) && !known[p.id] && data.threads[p.id] &&
       !data.threads[p.id].name && !data.threads[p.id].thread;
-  }).slice(0, Math.min(6, cap));
+  }).slice(0, Math.min(10, cap));
   var left = ids.length;
-  if (!left) return pump();
+  if (!left) return startForum();
   function ready() {
     if (--left || DONE_CALLED) return;
     jobs.sort(function (a,b) { return Number(b.title) - Number(a.title); });
-    pump();
+    startForum();
   }
   ids.forEach(function (p) {
     var opts = {url:"https://discord.com/api/v" + origin[1] + "/channels/" + p.id,
-      headers:{Authorization:auth}, timeout:3000, "auto-redirect":false};
+      headers:{Authorization:auth}, timeout:1400, "auto-redirect":false};
     try {
       $httpClient.get(opts, function (err, resp, body) {
         if (DONE_CALLED) return;
@@ -588,6 +640,6 @@ function resolveMissing() {
     } catch (e) { ready(); }
   });
 }
-if ((jobs.length || previews.length) && typeof setTimeout === "function") timer = setTimeout(finish, 24000);
+if ((jobs.length || previews.length) && typeof setTimeout === "function") timer = setTimeout(finish, forum ? 2400 : 24000);
 resolveMissing();
 })();

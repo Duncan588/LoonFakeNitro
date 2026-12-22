@@ -344,6 +344,7 @@ function translateGoogle(text, targetLang, done) {
     var base = order[idx++];
     var hostTag = base.split("/")[2];
     $httpClient.get({ url: base + q, timeout: 6000 }, function (err, resp, data) {
+      if (DONE_CALLED) return;
       if (err) { probeLog("谷歌", hostTag + " 异常, 换下一个"); tryNext(); return; }
       try {
         var tr = ggParse(data);
@@ -478,21 +479,56 @@ if (bool(CFG.enabled, true) === false) {
     // Only a thread starter has a message ID equal to its channel ID.
     var starter = data.find(function (m) { return m && m.id === CHID && m.channel_id === CHID; });
     var starterText = starter && starter.content;
+    var pair, titlePending = false, bodyReady = false, titleTimer, pageTimer;
+    var titleKey = "TranslateTitleRC2:" + cfg.targetLang;
+    if (starter && CACHE_ON) {
+      try { pair = JSON.parse($persistentStore.read(titleKey) || "{}")[CHID]; } catch (e) {}
+    }
     function finishMessages() {
+      bodyReady = true;
+      if (DONE_CALLED || titlePending) return;
+      if (typeof clearTimeout === "function") { clearTimeout(titleTimer); clearTimeout(pageTimer); }
       if (starter && typeof starterText === "string" && typeof starter.content === "string") {
         if (BILINGUAL && starter.content !== starterText && starter.content.indexOf(starterText + "\n") !== 0)
           starter.content = starterText + "\n" + starter.content;
-        if (CACHE_ON) {
-          try {
-            var pair = JSON.parse($persistentStore.read("TranslateTitleRC2:" + cfg.targetLang) || "{}")[CHID];
-            if (Array.isArray(pair) && pair.length === 2) {
-              var header = pair[1] + (BILINGUAL ? " ｜ " + pair[0] : "");
-              if (starter.content.indexOf(header) !== 0) starter.content = header + "\n" + starter.content;
-            }
-          } catch (e) {}
+        if (Array.isArray(pair) && pair.length === 2) {
+          var header = pair[1] + (BILINGUAL ? " ｜ " + pair[0] : "");
+          if (starter.content.indexOf(header) !== 0) starter.content = header + "\n" + starter.content;
         }
       }
       doneOnce({ body: JSON.stringify(data) });
+    }
+    function titleReady() {
+      titlePending = false;
+      if (bodyReady) finishMessages();
+    }
+    var route = /^https:\/\/discord\.com\/api\/v(\d+)\/channels\/(\d{15,22})\/messages(?:[?]|$)/.exec(reqUrl);
+    var headers = $request.headers || {};
+    var authorization = headers.Authorization || headers.authorization;
+    if (starter && typeof setTimeout === "function") {
+      pageTimer = setTimeout(function () { titlePending = false; finishMessages(); }, 3200);
+      if (!pair && route && route[2] === CHID && authorization) {
+        titlePending = true;
+        titleTimer = setTimeout(titleReady, 2000);
+        try {
+          $httpClient.get({url:"https://discord.com/api/v" + route[1] + "/channels/" + CHID,
+            headers:{Authorization:authorization}, timeout:1300, "auto-redirect":false}, function (err, resp, body) {
+            if (DONE_CALLED || !titlePending) return;
+            try {
+              var th = !err && resp && +resp.status === 200 && JSON.parse(body);
+              if (!th || th.id !== CHID || (th.type !== 11 && th.type !== 12) ||
+                  typeof th.name !== "string" || !th.name || isTargetLang(th.name,cfg.targetLang)) return titleReady();
+              function translated(tr) {
+                if (DONE_CALLED || !titlePending) return;
+                if (tr && tr !== th.name) pair = [th.name,tr];
+                titleReady();
+              }
+              if (cfg.engine !== "google" && cfg.apiKey) translateAI(th.name,cfg.targetLang,cfg,translated);
+              else translateGoogle(th.name,cfg.targetLang,translated);
+            } catch (e) { titleReady(); }
+          });
+        } catch (e) { titleReady(); }
+      }
     }
     var cfgMax = num(CFG.maxmsgs, 30);
     var candidates = [];
@@ -577,6 +613,7 @@ if (bool(CFG.enabled, true) === false) {
       var nextIdx = 0, running = 0;
 
       function candidateDone(c) {
+        if (DONE_CALLED) return;
         var fullTranslated = c.translationsList && c.translationsList.some(function (x) { return x; });
         if (fullTranslated) {
           /* 缓存里只存纯译文: 双语模式下原文是动态拼的, 不能把「原文+译文」写进缓存
@@ -635,6 +672,7 @@ if (bool(CFG.enabled, true) === false) {
         } else {
           var si = 0;
           var stepSeg = function () {
+            if (DONE_CALLED) return;
             if (si >= freeSegs.length) { candidateDone(c); return; }
             var sg = freeSegs[si];
             /* 索引必须是「可译段序号」si —— translationsList 由 restore_placeholders 按 ti++ 消费。
