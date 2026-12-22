@@ -4,7 +4,7 @@
 
 | 插件 | 功能 | Loon | Shadowrocket |
 |---|---|---|---|
-| **Discord Translate** | Discord 翻译 | [点击安装](https://duncan588.github.io/LoonFakeNitro/redirect.html?t=loon%3A%2F%2Fimport%3Fplugin%3Dhttps%253A%252F%252Fgithub.com%252FDuncan588%252FLoonFakeNitro%252Freleases%252Fdownload%252Fv1.24%252FDiscord.Translate.plugin) | [点击安装](https://duncan588.github.io/LoonFakeNitro/redirect.html?t=shadowrocket%3A%2F%2Finstall%3Fmodule%3Dhttps%253A%252F%252Fgithub.com%252FDuncan588%252FLoonFakeNitro%252Freleases%252Fdownload%252Fv1.24%252FDiscord.Translate.module) |
+| **Discord Translate** | Discord 翻译 | [点击安装](https://duncan588.github.io/LoonFakeNitro/redirect.html?t=loon%3A%2F%2Fimport%3Fplugin%3Dhttps%253A%252F%252Fraw.githubusercontent.com%252FDuncan588%252FLoonFakeNitro%252Fmain%252Floon%252FDiscord.Translate.plugin) | [点击安装](https://duncan588.github.io/LoonFakeNitro/redirect.html?t=shadowrocket%3A%2F%2Finstall%3Fmodule%3Dhttps%253A%252F%252Fgithub.com%252FDuncan588%252FLoonFakeNitro%252Freleases%252Fdownload%252Fv1.24%252FDiscord.Translate.module) |
 
 ### 安装
 1. 确认 Loon 已安装并启用 MitM:Loon → 配置 → MitM → 开启,并安装/信任 Loon CA (iOS 设置 → 通用 → 关于 → 证书信任设置 → Loon CA 全开)
