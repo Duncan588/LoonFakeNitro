@@ -22,7 +22,7 @@ function eq(a, b, label) { ok(a === b, label + ' (got ' + JSON.stringify(a) + ',
 
 /* ---------------- 1. 清单 / 脚本名一致性 ---------------- */
 const MANIFEST = [
-  ['loon/Discord.Translate.plugin', ['translate-response.js']],
+  ['loon/Discord.Translate.plugin', ['translate-response.js', 'forum-onboarding.js']],
   ['Shadowrocket/Discord.Translate.module', ['translate-response.sr.js']],
 ];
 
@@ -116,7 +116,7 @@ for (const file of ['loon/translate-response.js', 'Shadowrocket/translate-respon
     const ph = [...mm[1].matchAll(/\{([A-Za-z0-9_]+)\}/g)].map(x => x[1]);
     ok(sameSet(ph, argOrder), 'Loon 规则 argument=[...] 与 ARG_ORDER 不一致: ' + ph.join(','));
   }
-  eq(argRules, 3, 'Loon 翻译规则数(argument=[...])');
+  eq(argRules, 6, 'Loon 翻译规则数(argument=[...])');
 
   const modText = fs.readFileSync(path.join(ROOT, 'Shadowrocket/Discord.Translate.module'), 'utf8');
   let kvRules = 0;
