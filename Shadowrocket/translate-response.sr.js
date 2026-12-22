@@ -37,6 +37,10 @@ function num(v, dflt) {
 function str(v, dflt) {
   return (v === null || v === undefined) ? dflt : String(v);
 }
+function cleanArgValue(v) {
+  if (typeof v === "string" && /^\{\{\{[^}]*\}\}\}$/.test(v.trim())) return "";
+  return v;
+}
 
 /* ---------- 跨平台兼容层(Loon / Shadowrocket / Surge 通用) ---------- */
 /* Loon:  argument=[{enabled},{probe},...]  -> $argument 已是具名对象
@@ -74,6 +78,11 @@ if (Array.isArray(__ARG)) {
   __ARG = __pos;
 }
 if (__ARG && typeof __ARG !== "object") __ARG = null;
+if (__ARG && typeof __ARG === "object") {
+  for (var __ak in __ARG) {
+    if (Object.prototype.hasOwnProperty.call(__ARG, __ak)) __ARG[__ak] = cleanArgValue(__ARG[__ak]);
+  }
+}
 
 function bodyText(b) {
   if (b === null || b === undefined) return null;
@@ -517,10 +526,9 @@ if (bool(CFG.enabled, true) === false) {
     function allDone() {
       if (pending > 0 || candidates.length === 0) { /* wait */ }
       if (pending > 0) return;
-      if (changed.length === 0 && allState.firstErr) {
-        probeLog("AI配置失败", "engine=" + allState.firstErr.engine + " " + allState.firstErr.detail);
-        try { $notification.post("Discord Translate", "", "AI配置失败: " + allState.firstErr.detail); } catch (ne) { }
-      }
+        if (changed.length === 0 && allState.firstErr) {
+          probeLog("AI配置失败", "engine=" + allState.firstErr.engine + " " + allState.firstErr.detail);
+        }
       try {
         var cks = Object.keys(CACHE);
         if (cks.length > 800) { for (var ci = 0; ci < cks.length - 600; ci++) delete CACHE[cks[ci]]; }
