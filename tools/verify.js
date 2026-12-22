@@ -107,14 +107,14 @@ for (const file of ['loon/translate-response.js', 'Shadowrocket/translate-respon
     const nm = s.match(/^([A-Za-z0-9_]+)\s*=/);
     if (nm) declared.push(nm[1]);
   }
-  ok(sameSet(declared, argOrder), 'Loon [Argument] 与脚本 ARG_ORDER 不一致:\n      Argument=' + declared.join(',') + '\n      ARG_ORDER=' + argOrder.join(','));
+  ok(sameSet(declared, argOrder.concat('forum_calls')), 'Loon [Argument] 与脚本 ARG_ORDER 不一致:\n      Argument=' + declared.join(',') + '\n      ARG_ORDER=' + argOrder.join(','));
   let argRules = 0;
   for (const line of pluginText.split('\n')) {
     const mm = line.match(/argument=\[([^\]]*)\]/);
     if (!mm) continue;
     argRules++;
     const ph = [...mm[1].matchAll(/\{([A-Za-z0-9_]+)\}/g)].map(x => x[1]);
-    ok(sameSet(ph, argOrder), 'Loon 规则 argument=[...] 与 ARG_ORDER 不一致: ' + ph.join(','));
+    ok(sameSet(ph, /Translate (论坛|帖子详情)/.test(line) ? argOrder.map(k => k === 'maxcalls' ? 'forum_calls' : k) : argOrder), 'Loon 规则 argument=[...] 与 ARG_ORDER 不一致: ' + ph.join(','));
   }
   eq(argRules, 6, 'Loon 翻译规则数(argument=[...])');
 

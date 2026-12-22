@@ -1,5 +1,5 @@
 (function () {
-/* Discord Translate 1.25 RC1. HTTP display text only. Keep credentials and form answers out of translation requests. */
+/* Discord Translate 1.25 RC2. HTTP display text only. Keep credentials and form answers out of translation requests. */
 var ARG_ORDER = [
   "enabled", "probe", "debug", "target_lang", "engine", "provider",
   "api_key", "model", "custom_base_url",
@@ -104,7 +104,7 @@ function doneOnce(arg) {
   try { $done(arg); } catch (e) { }
 }
 
-var BILINGUAL = bool(CFG.bilingual, false);
+var BILINGUAL = bool(CFG.bilingual, true);
 var CACHE_ON = bool(CFG.cache_on, true);
 /* Discord 单条 content 上限 2000, 双语要拼 原文+换行+译文, 超长就只给译文(否则消息发不出去) */
 var BILINGUAL_MAX = 1900;
@@ -419,7 +419,11 @@ var cacheKey = "TranslateForum125:" + cfg.targetLang + ":" + (aiMode ? cfg.provi
 var cache = CACHE_ON ? readMap(cacheKey) : Object.create(null);
 var updates = Object.create(null), byText = Object.create(null), jobs = [];
 var titles = Object.create(null), previews = [];
-var titleKey = "TranslateTitle125:" + cfg.targetLang;
+var titleKey = "TranslateTitleRC2:" + cfg.targetLang;
+var known = CACHE_ON ? readMap(titleKey) : Object.create(null);
+function displayTitle(pair) {
+  return pair[1] + (BILINGUAL ? " ｜ " + pair[0] : "");
+}
 var changed = false;
 function add(obj, key, kind, id) {
   if (!obj || typeof obj !== "object") return;
@@ -427,9 +431,11 @@ function add(obj, key, kind, id) {
   if (typeof text !== "string" || !text.trim() || text.length > 4000 || isTargetLang(text, cfg.targetLang)) return;
   function set(tr) {
     if (!tr || tr === text) return;
-    var display = kind === "title" ? tr.replace(/[\r\n]+/g, " ") : applyBilingual(text, tr);
+    var pair = [text, tr.replace(/[\r\n]+/g, " ")];
+    var display = kind === "title" ? displayTitle(pair) :
+      kind === "post" && BILINGUAL ? text + "\n" + tr : applyBilingual(text, tr);
     if (kind === "terms") edits.push({obj:obj, key:key, id:id, pair:[text, display]});
-    if (kind === "title" && id) titles[id] = display;
+    if (kind === "title" && id) titles[id] = pair;
     obj[key] = display;
     changed = true;
   }
@@ -439,7 +445,7 @@ function add(obj, key, kind, id) {
   parts.forEach(function (p) { if (!p.text.trim()) p.prot = true; });
   var free = parts.filter(function (p) { return !p.prot; });
   if (!free.length) return;
-  var job = {text:text, parts:parts, free:free, setters:[set]};
+  var job = {title:kind === "title", text:text, parts:parts, free:free, setters:[set]};
   byText[text] = job;
   jobs.push(job);
 }
@@ -448,9 +454,10 @@ function title(th, key) {
   add(th, "name", "title", th.id || key);
   if (th.thread) add(th.thread, "name", "title", th.thread.id || key);
 }
-function message(m) {
+function message(m, id) {
   if (!m) return;
-  add(m, "content");
+  if (m.channel_id) previews.push({id:m.channel_id, msg:m});
+  add(m, "content", "post");
 }
 if (verification) {
   if (data.version && (!data.guild_id || String(data.guild_id) === guild)) {
@@ -466,19 +473,22 @@ if (verification) {
   if (data.type === 10 || data.type === 11 || data.type === 12) title(data);
   each(data.threads, function (th, key) { title(th, Array.isArray(data.threads) ? null : key); });
   each(data.threads, function (th, id) {
-    if (!th.name && !th.thread && th.first_message && th.first_message.channel_id === id)
-      previews.push({id:id, msg:th.first_message});
     message(th.first_message);
   });
   each(data.first_messages, message);
 }
 
 var limit = num(CFG.maxmsgs, 30), batch = num(CFG.first_batch, 30);
-var budget = num(CFG.maxcalls, 30);
+var budget = forum ? num(__ARG && __ARG.forum_calls, num(CFG.maxcalls, 100)) : num(CFG.maxcalls, 30);
 var concurrency = Math.min(16, Math.max(1, num(CFG.concurrency, aiMode ? 4 : 8)));
 var running = 0, next = 0, timer, pumping = false;
-if (limit > 0) jobs = jobs.slice(0, limit);
-if (batch > 0) jobs = jobs.slice(0, batch);
+// Count posts, not fields. A page of 25 titles plus 25 bodies is 25 posts.
+var cap = Math.min(limit > 0 ? limit : Infinity, batch > 0 ? batch : Infinity);
+if (forum) {
+  var headerJobs = jobs.filter(function (j) { return j.title; });
+  var bodyJobs = jobs.filter(function (j) { return !j.title; });
+  jobs = headerJobs.slice(0, cap).concat(bodyJobs.slice(0, cap));
+} else jobs = jobs.slice(0, cap);
 function finish() {
   if (DONE_CALLED) return;
   if (timer && typeof clearTimeout === "function") clearTimeout(timer);
@@ -491,17 +501,16 @@ function finish() {
   if (CACHE_ON) {
     if (Object.keys(updates).length) saveMap(cacheKey, updates, 600);
     if (Object.keys(titles).length) saveMap(titleKey, titles, 300);
-    if (previews.length) {
-      var known = readMap(titleKey);
-      previews.forEach(function (p) {
-        var name = known[p.id];
-        if (name && typeof p.msg.content === "string" && p.msg.content.indexOf(name) !== 0) {
-          p.msg.content = name + "\n" + p.msg.content;
-          changed = true;
-        }
-      });
-    }
   }
+  previews.forEach(function (p) {
+    var pair = titles[p.id] || known[p.id];
+    if (!pair || typeof p.msg.content !== "string") return;
+    var header = displayTitle(pair);
+    if (p.msg.content.indexOf(header) !== 0) {
+      p.msg.content = header + "\n" + p.msg.content;
+      changed = true;
+    }
+  });
   probeLog("完成", "jobs=" + jobs.length + " translated=" + Object.keys(updates).length);
   doneOnce(changed ? {body:JSON.stringify(data)} : {});
 }
@@ -547,6 +556,38 @@ function pump() {
   pumping = false;
   if (!running) finish();
 }
-if (jobs.length && typeof setTimeout === "function") timer = setTimeout(finish, 24000);
-pump();
+// Some post-data responses carry only first_message. Resolve missing thread names
+// with a bounded, same-origin Discord metadata read. Never forward headers to translators.
+function resolveMissing() {
+  var origin = /^https:\/\/discord\.com\/api\/v(\d+)\/channels\/(\d+)\/post-data(?:\?|$)/.exec(req.url || "");
+  var h = req.headers || {}, auth = h.Authorization || h.authorization;
+  if (!origin || !auth || !CACHE_ON && !previews.length) return pump();
+  var ids = previews.filter(function (p) {
+    return /^\d{15,22}$/.test(p.id) && !known[p.id] && data.threads[p.id] &&
+      !data.threads[p.id].name && !data.threads[p.id].thread;
+  }).slice(0, Math.min(6, cap));
+  var left = ids.length;
+  if (!left) return pump();
+  function ready() {
+    if (--left || DONE_CALLED) return;
+    jobs.sort(function (a,b) { return Number(b.title) - Number(a.title); });
+    pump();
+  }
+  ids.forEach(function (p) {
+    var opts = {url:"https://discord.com/api/v" + origin[1] + "/channels/" + p.id,
+      headers:{Authorization:auth}, timeout:3000, "auto-redirect":false};
+    try {
+      $httpClient.get(opts, function (err, resp, body) {
+        if (DONE_CALLED) return;
+        try {
+          var th = !err && resp && +resp.status === 200 && JSON.parse(body);
+          if (th && th.id === p.id && th.parent_id === origin[2] && (th.type === 11 || th.type === 12)) title(th);
+        } catch (e) {}
+        ready();
+      });
+    } catch (e) { ready(); }
+  });
+}
+if ((jobs.length || previews.length) && typeof setTimeout === "function") timer = setTimeout(finish, 24000);
+resolveMissing();
 })();

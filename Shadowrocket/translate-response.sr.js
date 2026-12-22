@@ -475,6 +475,25 @@ if (bool(CFG.enabled, true) === false) {
       return;
     }
 
+    // Only a thread starter has a message ID equal to its channel ID.
+    var starter = data.find(function (m) { return m && m.id === CHID && m.channel_id === CHID; });
+    var starterText = starter && starter.content;
+    function finishMessages() {
+      if (starter && typeof starterText === "string" && typeof starter.content === "string") {
+        if (BILINGUAL && starter.content !== starterText && starter.content.indexOf(starterText + "\n") !== 0)
+          starter.content = starterText + "\n" + starter.content;
+        if (CACHE_ON) {
+          try {
+            var pair = JSON.parse($persistentStore.read("TranslateTitleRC2:" + cfg.targetLang) || "{}")[CHID];
+            if (Array.isArray(pair) && pair.length === 2) {
+              var header = pair[1] + (BILINGUAL ? " ｜ " + pair[0] : "");
+              if (starter.content.indexOf(header) !== 0) starter.content = header + "\n" + starter.content;
+            }
+          } catch (e) {}
+        }
+      }
+      doneOnce({ body: JSON.stringify(data) });
+    }
     var cfgMax = num(CFG.maxmsgs, 30);
     var candidates = [];
     for (var mi = 0; mi < data.length && (cfgMax <= 0 || candidates.length < cfgMax); mi++) {
@@ -542,12 +561,12 @@ if (bool(CFG.enabled, true) === false) {
       }
       try { $persistentStore.write(JSON.stringify(rest), "TranslateCarry:" + CHID); } catch (e) { }
       log("处理完成", { changed: changed });
-      doneOnce({ body: JSON.stringify(data) });
+      finishMessages();
     }
 
     if (!candidates.length) {
       log("无候选", { changed: changed });
-      doneOnce({ body: JSON.stringify(data) });
+      finishMessages();
     } else {
       var CALL_BUDGET = num(CFG.maxcalls, 30);      // 每次响应最多发起的网络调用数
       var callCount = 0;
